@@ -1,128 +1,98 @@
-// Tumbleworks sound: every effect is synthesised with WebAudio, so the
-// game ships no audio files and makes no network request. The context is
-// created lazily on the first user gesture; headless runs simply stay silent.
+// Tumbleworks — a tiny synth sound bank. No audio files anywhere: every
+// sound is built from oscillators and filtered noise at play time, so the
+// game ships nothing but code. The context is created on the first user
+// gesture (unlock) and every method is a silent no-op before that, so
+// headless runs and autoplay policies never break the game.
 export class SoundBank {
   constructor() {
     this.ctx = null;
+    this.master = null;
     this.muted = false;
   }
 
+  // Create (or resume) the audio context. Call from any user gesture —
+  // the demo buttons and the first pointer press both do this.
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx.state === 'suspended') void this.ctx.resume();
       return;
     }
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      this.ctx = new AC();
-    } catch {
-      this.ctx = null;
-    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.45;
+    this.master.connect(this.ctx.destination);
   }
 
-  // A short filtered noise burst: the thud of wood and rubber landing.
-  thud(strength = 0.5) {
+  // A short oscillator note that slides from `from` Hz to `to` Hz.
+  tone(from, to, dur, type, vol) {
     if (!this.ctx || this.muted) return;
-    const ctx = this.ctx;
-    const dur = 0.09;
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 320 + strength * 500;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.min(0.5, strength * 0.35), ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    src.connect(filter).connect(gain).connect(ctx.destination);
-    src.start();
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(1, to), t0 + dur);
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
   }
 
-  // A woody crack when a stick snaps.
+  // A burst of white noise through a low-pass filter — the raw material
+  // for cracks, thuds and booms.
+  noise(dur, cutoff, vol) {
+    if (!this.ctx || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = cutoff;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(vol, t0);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t0);
+  }
+
+  // A stick snapping: a bright, very short noise crack.
   crack() {
-    if (!this.ctx || this.muted) return;
-    const ctx = this.ctx;
-    const osc = ctx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(900, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(140, ctx.currentTime + 0.08);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.1);
+    this.noise(0.07, 3200, 0.5);
   }
 
-  // A deep boom: noise through a low filter plus a falling sine.
+  // Something heavy landing. `v` is 0..1 from the impact speed.
+  thud(v) {
+    if (v <= 0.05) return;
+    this.tone(120, 45, 0.14, 'sine', 0.35 + 0.55 * v);
+    this.noise(0.08, 500, 0.25 * v);
+  }
+
+  // A bomb going off: a deep falling tone under a wide noise blast.
   boom() {
-    if (!this.ctx || this.muted) return;
-    const ctx = this.ctx;
-    const dur = 0.5;
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 2);
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 420;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.6, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    src.connect(filter).connect(gain).connect(ctx.destination);
-    src.start();
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(120, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(32, ctx.currentTime + 0.4);
-    const og = ctx.createGain();
-    og.gain.setValueAtTime(0.5, ctx.currentTime);
-    og.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    osc.connect(og).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.5);
+    this.tone(160, 28, 0.6, 'sine', 0.9);
+    this.noise(0.55, 900, 0.9);
   }
 
-  // A bright two-note chime when a star is knocked down.
+  // A gold star knocked down: two bright notes, a little arpeggio.
   chime() {
-    if (!this.ctx || this.muted) return;
-    const ctx = this.ctx;
-    [880, 1318].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const gain = ctx.createGain();
-      const t0 = ctx.currentTime + i * 0.09;
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(t0);
-      osc.stop(t0 + 0.4);
-    });
+    this.tone(880, 880, 0.16, 'sine', 0.4);
+    window.setTimeout(() => this.tone(1318, 1318, 0.22, 'sine', 0.35), 70);
   }
 
-  // A soft pop when a part spawns.
-  pop() {
-    if (!this.ctx || this.muted) return;
-    const ctx = this.ctx;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(520, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(760, ctx.currentTime + 0.06);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.09);
+  // Silence everything (the M key calls this). The context stays alive,
+  // so unmuting is instant.
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master) this.master.gain.value = muted ? 0 : 0.45;
   }
 }
