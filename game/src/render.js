@@ -3,6 +3,7 @@
 // blast flashes. Nothing here simulates; it only reads the world.
 import { WORLD, PALETTE, clamp } from './config.js';
 
+// A rectangle with rounded corners, as a path on the current context.
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -13,6 +14,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// A five-pointed star path centred on (x, y), rotated by `rot`.
 function drawStarShape(ctx, x, y, r, rot) {
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
@@ -32,7 +34,7 @@ export class Renderer {
     this.ctx = canvas.getContext('2d');
     this.shake = 0;
     this.flash = 0;
-    this.bursts = []; // {x, y, vx, vy, life, color, size}
+    this.bursts = []; // {x, y, vx, vy, life, max, color, size}
     this.popups = []; // {x, y, text, life}
     this.time = 0;
   }
@@ -46,6 +48,7 @@ export class Renderer {
     this.viewH = h;
   }
 
+  // A spray of square sparks that fly out, fall and fade.
   burst(x, y, color, n = 14, speed = 160) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -62,6 +65,7 @@ export class Renderer {
     }
   }
 
+  // A floating score label that rises and fades.
   popup(x, y, text) {
     this.popups.push({ x, y, text, life: 1.4 });
   }
@@ -71,9 +75,8 @@ export class Renderer {
     const W = this.viewW || WORLD.width;
     const H = this.viewH || WORLD.height;
     this.time += dt;
-    const sx = W / WORLD.width;
-    const sy = H / WORLD.height;
-    const s = Math.min(sx, sy);
+    // Fit the 1280x800 world into the stage, letterboxed and centred.
+    const s = Math.min(W / WORLD.width, H / WORLD.height);
     const ox = (W - WORLD.width * s) / 2;
     const oy = (H - WORLD.height * s) / 2;
     ctx.save();
@@ -162,6 +165,7 @@ export class Renderer {
     }
   }
 
+  // Static segments: a dark beam with a grassy top edge.
   drawSegments(ctx, world) {
     ctx.lineCap = 'round';
     for (const seg of world.physics.segments) {
@@ -197,7 +201,6 @@ export class Renderer {
   drawBall(ctx, part) {
     const p = part.particles[0];
     const r = part.radius;
-    // Soft shadow on the ground.
     this.groundShadow(ctx, p.x, p.y, r);
     const g = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.4, r * 0.15, p.x, p.y, r);
     g.addColorStop(0, '#ffffff');
@@ -338,7 +341,7 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(p.x - 4, p.y - 5, 7, Math.PI * 0.9, Math.PI * 1.7);
     ctx.stroke();
-    // Fuse spark.
+    // Fuse spark, jittering at the end of the fuse.
     if (part.fuse > 0) {
       const fx = p.x + 10;
       const fy = p.y - 14;
@@ -420,6 +423,8 @@ export class Renderer {
     }
   }
 
+  // A soft ellipse on the ground under a part, fading with height so jumps
+  // and falls read as height.
   groundShadow(ctx, x, y, r) {
     const h = WORLD.groundY - y;
     if (h <= 0 || h > 320) return;
@@ -463,6 +468,8 @@ export class Renderer {
     this.popups = this.popups.filter((p) => p.life > 0);
   }
 
+  // The translucent preview of the part under the cursor (ball, box,
+  // wheel, bomb, star) before it is placed.
   drawGhost(ctx, ghost) {
     ctx.save();
     ctx.globalAlpha = 0.55;
@@ -487,8 +494,8 @@ export class Renderer {
     ctx.restore();
   }
 
+  // The dashed line from the drag start to the cursor for plank / rope.
   drawDrag(ctx, drag) {
-    // The line from the drag start to the cursor for plank / rope.
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.lineWidth = 2;
