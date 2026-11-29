@@ -2,7 +2,8 @@
 // physics engine's particles and sticks, and registered in one list the
 // renderer draws and the eraser deletes. A part is { id, kind, group,
 // particles, sticks, ... } where `group` is the shared group id of its
-// particles.
+// particles. Factories return null when the world is full, so a build that
+// cannot fit never leaves half a part behind.
 import { Particle, Stick } from './physics.js';
 import { WORLD, mulberry32 } from './config.js';
 
@@ -18,6 +19,7 @@ function newGroup() {
   return nextGroup++;
 }
 
+// Give the part its group id, file it in the world's part list, hand it back.
 function register(world, kind, particles, sticks, extra = {}) {
   const group = newGroup();
   for (const p of particles) p.group = group;
@@ -26,20 +28,30 @@ function register(world, kind, particles, sticks, extra = {}) {
   return part;
 }
 
+// True when the engine still has room for `n` more particles; composite
+// builders check this first so a failed build adds nothing at all.
+function hasRoom(world, n) {
+  return world.physics.particles.length + n <= WORLD.maxParticles;
+}
+
 // --- simple parts -----------------------------------------------------------
 
+const BALL_COLORS = ['#e14b4b', '#3f8cff', '#ffbf3d', '#5fd35f', '#b678e8', '#ff8a3d'];
+const BOX_COLORS = ['#b07a3e', '#7d8aa0', '#c98a4b', '#6da055'];
+
+function pickColor(colors, color) {
+  return color ?? colors[Math.floor(Math.random() * colors.length)];
+}
+
 export function spawnBall(world, x, y, r = 18, color = null, invMass = 1) {
-  const colors = ['#e14b4b', '#3f8cff', '#ffbf3d', '#5fd35f', '#b678e8', '#ff8a3d'];
-  const pick = color ?? colors[Math.floor(Math.random() * colors.length)];
   const p = world.physics.addParticle(new Particle(x, y, r, invMass));
   if (!p) return null;
   p.rolling = true;
-  return register(world, 'ball', [p], [], { radius: r, color: pick, spin: 0 });
+  return register(world, 'ball', [p], [], { radius: r, color: pickColor(BALL_COLORS, color), spin: 0 });
 }
 
 export function spawnBox(world, x, y, w = 56, h = 56, color = null) {
-  const colors = ['#b07a3e', '#7d8aa0', '#c98a4b', '#6da055'];
-  const pick = color ?? colors[Math.floor(Math.random() * colors.length)];
+  if (!hasRoom(world, 4)) return null;
   const hw = w / 2;
   const hh = h / 2;
   const corners = [
@@ -50,7 +62,7 @@ export function spawnBox(world, x, y, w = 56, h = 56, color = null) {
   ];
   for (const c of corners) {
     c.rigid = true;
-    if (!world.physics.addParticle(c)) return null;
+    world.physics.addParticle(c);
   }
   const sticks = [
     new Stick(corners[0], corners[1], 'wood'),
@@ -60,13 +72,13 @@ export function spawnBox(world, x, y, w = 56, h = 56, color = null) {
     new Stick(corners[0], corners[2], 'wood', 0.35), // diagonal brace
   ];
   for (const s of sticks) world.physics.addStick(s);
-  return register(world, 'box', corners, sticks, { w, h, color: pick });
+  return register(world, 'box', corners, sticks, { w, h, color: pickColor(BOX_COLORS, color) });
 }
 
 export function spawnPlank(world, x1, y1, x2, y2, thick = 10) {
+  if (!hasRoom(world, 2)) return null;
   const a = world.physics.addParticle(new Particle(x1, y1, 4, 1));
   const b = world.physics.addParticle(new Particle(x2, y2, 4, 1));
-  if (!a || !b) return null;
   const s = world.physics.addStick(new Stick(a, b, 'wood'));
   return register(world, 'plank', [a, b], [s], { thick });
 }
@@ -81,13 +93,13 @@ export function spawnWheel(world, x, y, r = 24) {
 export function spawnRope(world, x1, y1, x2, y2, pinStart = false) {
   const len = Math.hypot(x2 - x1, y2 - y1);
   const n = Math.max(2, Math.min(24, Math.round(len / 16)));
+  if (!hasRoom(world, n + 1)) return null;
   const pts = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const p = world.physics.addParticle(
       new Particle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 3, 1),
     );
-    if (!p) return null;
     pts.push(p);
   }
   if (pinStart) pts[0].pinned = true;
@@ -122,12 +134,15 @@ export function spawnStar(world, x, y) {
 
 export function spawnCar(world, x, y, scale = 1) {
   // Two wheels joined to a wooden chassis by suspension sticks.
+  if (!hasRoom(world, 6)) return null;
   const wheelR = 22 * scale;
   const axle = 62 * scale;
   const chassisW = 96 * scale;
   const chassisH = 30 * scale;
-  const w1 = world.physics.addParticle(new Particle(x - axle / 2, y, wheelR, 1));
-  const w2 = world.physics.addParticle(new Particle(x + axle / 2, y, wheelR, 1));
+  // Build the particles first, add each one exactly once: adding a wheel
+  // twice would integrate it twice a step and make it outrun the chassis.
+  const w1 = new Particle(x - axle / 2, y, wheelR, 1);
+  const w2 = new Particle(x + axle / 2, y, wheelR, 1);
   w1.rolling = true;
   w2.rolling = true;
   const c = [
@@ -136,10 +151,7 @@ export function spawnCar(world, x, y, scale = 1) {
     new Particle(x + chassisW / 2, y - wheelR - 8 - chassisH, 5, 1),
     new Particle(x - chassisW / 2, y - wheelR - 8 - chassisH, 5, 1),
   ];
-  for (const p of [w1, w2, ...c]) {
-    p.rigid = false;
-    if (!world.physics.addParticle(p)) return null;
-  }
+  for (const p of [w1, w2, ...c]) world.physics.addParticle(p);
   const sticks = [
     new Stick(c[0], c[1], 'wood'),
     new Stick(c[1], c[2], 'wood'),
@@ -153,17 +165,16 @@ export function spawnCar(world, x, y, scale = 1) {
     new Stick(w2, c[2], 'metal', 0),
   ];
   for (const s of sticks) world.physics.addStick(s);
-  const car = register(world, 'car', [w1, w2, ...c], sticks, {
+  return register(world, 'car', [w1, w2, ...c], sticks, {
     wheels: [w1, w2],
     wheelR,
     angle1: 0,
     angle2: 0,
     drive: 0,
   });
-  return car;
 }
 
-// A tower of alternating planks and boxes, built with a seeded RNG so the
+// A tower of alternating boxes and planks, built with a seeded RNG so the
 // same demo looks the same every run.
 export function buildTower(world, baseX, seed = 7) {
   const rnd = mulberry32(seed);
