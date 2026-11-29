@@ -207,15 +207,27 @@ export function buildDominoes(world, x0, count = 14, seed = 3) {
     const h = 54 + rnd() * 18;
     const box = spawnBox(world, x, WORLD.groundY - h / 2, 16, h, '#c94f4f');
     if (box) parts.push(box);
-    x += 34 + rnd() * 8;
-    if (i === 6) x += 90; // a gap the last ball has to jump
+    // Tight spacing: a falling domino must LAND ON the next one and
+    // keep pushing it, not just tap it. This engine's particle
+    // collisions pass little energy in a brief tap, so a loose line
+    // stalls after two or three — a tight line chains all the way.
+    x += 20 + rnd() * 3;
   }
-  // The trigger ball, perched on a shelf, ready to roll in.
-  const ball = spawnBall(world, x0 - 90, WORLD.groundY - 160, 20, '#3f8cff');
-  if (ball) {
-    ball.particles[0].ox -= 3.4; // rolling start
-    parts.push(ball);
+  // Tip the first domino so the run starts on its own: a ball rolling
+  // along the ground pushes a tall box at its base, which tips it
+  // backward onto the ball instead of forward into the run. The top
+  // corners get a rightward shove, the base stays put, and the box
+  // falls forward into the next domino. (There is deliberately no gap
+  // in the line: a ground-level ball cannot restart the chain after
+  // one, so a gap would stall the run halfway.)
+  const first = parts[0];
+  if (first) {
+    first.particles[0].ox -= 6;
+    first.particles[1].ox -= 6;
   }
+  // No trigger ball: a ball rolling in along the ground wedges under
+  // the first domino as it tips and stalls the run. The tipped first
+  // domino IS the trigger.
   return parts;
 }
 
