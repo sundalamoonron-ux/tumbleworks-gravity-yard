@@ -2,7 +2,7 @@
 // screenshots are taken from. Every scene is built from the same part
 // factories a player uses, so a screenshot shows real play, not a diorama.
 import { WORLD, mulberry32 } from './config.js';
-import { Stick } from './physics.js';
+import { Particle, Stick } from './physics.js';
 import {
   buildBridge,
   buildDominoes,
@@ -66,7 +66,7 @@ export function demoCar(world) {
 export function demoDominoes(world) {
   world.clearParts();
   buildDominoes(world, 330, 14, 3);
-  return 'Domino run set — the blue ball is already rolling!';
+  return 'Domino run set — the first one is already falling!';
 }
 
 export function demoBridge(world) {
@@ -88,7 +88,22 @@ export function demoStars(world) {
   for (const [x, y] of spots) {
     spawnPlank(world, x - 46, y + 26, x + 46, y + 26, 10);
     const star = spawnStar(world, x, y);
-    if (star) world.challengeStars.push(star);
+    if (star) {
+      // A star is a single ball: it can only rest on a particle, not on
+      // the middle of a plank (a plank collides only at its joints), so
+      // without help it falls straight through its perch and the
+      // challenge completes itself. One invisible, immovable pin under
+      // each star holds it up until a real hit knocks it off. (Two pins
+      // were tried first: the pair overcorrects in the verlet solver
+      // and ejects the star. One pin is stable.)
+      const pin = world.physics.addParticle(new Particle(x, y + 24, 6, 0));
+      if (pin) {
+        pin.pinned = true;
+        pin.group = star.group;
+        star.particles.push(pin);
+      }
+      world.challengeStars.push(star);
+    }
   }
   // A crate pyramid to climb, and balls to throw.
   spawnBox(world, 150, WORLD.groundY - 28, 56, 56);
@@ -100,69 +115,27 @@ export function demoStars(world) {
   return 'Challenge: knock all 5 gold stars down!';
 }
 
-// --- scripted screenshot scenes (?shot=...) ---------------------------------
-
+// --- scripted screenshot scenes -------------------------------------------
+// `?shot=<name>` builds one scene and lets it run; the delay is how many
+// seconds the physics needs before the picture is at its best. Each shot
+// reuses a demo builder, so a screenshot always shows real play.
 const SHOTS = {
-  // Cover: a tall tower mid-collapse, wrecking ball buried in it, stars
-  // flying, toolbar and score bar framing the scene.
-  tower(world) {
-    buildTower(world, 640, 11);
-    const ball = spawnBall(world, 420, 260, 34, '#2b2f38', 0.4); // heavy wrecking ball
-    if (ball) {
-      ball.particles[0].ox -= 20; // hurl it at the tower
-      ball.particles[0].oy -= 3;
-    }
-    spawnBall(world, 900, 180, 20, '#ffbf3d');
-    spawnBall(world, 980, 120, 16, '#5fd35f');
-    spawnWheel(world, 760, 200, 26);
-    spawnBox(world, 180, WORLD.groundY - 100, 56, 56);
-    spawnBox(world, 180, WORLD.groundY - 44, 56, 56);
-    return 2.6; // seconds of physics before the screenshot
-  },
-  // A car caught mid-flight off the launch ramp, crates exploding below.
-  car(world) {
-    // Launched from the ramp's lip already airborne, flying right.
-    const car = spawnCar(world, 820, 430, 1);
-    if (car) {
-      for (const p of car.particles) {
-        p.ox -= 6; // rolling right, fast
-        p.oy -= 4; // and still rising
-      }
-    }
-    // A gold star waits on the ramp top, where the next jump lands.
-    spawnStar(world, 1215, WORLD.groundY - 200);
-    spawnBox(world, 420, WORLD.groundY - 28, 56, 56);
-    spawnBox(world, 478, WORLD.groundY - 28, 56, 56);
-    spawnBox(world, 449, WORLD.groundY - 84, 56, 56);
-    spawnBall(world, 700, 240, 18, '#e14b4b');
-    spawnBall(world, 760, 160, 16, '#3f8cff');
-    spawnWheel(world, 300, 300, 24);
-    return 0.7;
-  },
-  // A domino run halfway toppled, the trigger ball mid-roll.
-  domino(world) {
-    buildDominoes(world, 330, 14, 3);
-    // Tip the first few dominoes over by hand so the fall reads.
-    const boxes = world.parts.filter((p) => p.kind === 'box');
-    boxes.slice(0, 5).forEach((box, i) => {
-      for (const pt of box.particles) {
-        pt.ox -= 2.5 + i * 0.4;
-      }
-    });
-    spawnStar(world, 1180, WORLD.groundY - 200);
-    return 1.6;
-  },
-  // A plank bridge with its bomb going off: planks flying, car falling.
-  bridge(world) {
-    buildBridge(world, 420, 860, 5);
-    const bomb = world.parts.find((p) => p.kind === 'bomb');
-    if (bomb) bomb.fuse = 0.25; // blows almost at once
-    return 1.4;
-  },
+  // The wrecking ball swings in and meets the tower.
+  tower: { run: (w) => demoTower(w), delay: 2.2 },
+  // Both cars launch off the ramp and into the crates.
+  car: { run: (w) => demoCar(w), delay: 2.0 },
+  // The trigger ball is rolling in; the dominoes are halfway down.
+  domino: { run: (w) => demoDominoes(w), delay: 2.6 },
+  // The bridge bomb's fuse is 1.6s; this catches the collapse just
+  // after the blast.
+  bridge: { run: (w) => demoBridge(w), delay: 2.3 },
 };
 
+// Build the named screenshot scene and return its delay in seconds. An
+// unknown name falls back to the tower so `?shot=` typos still show a
+// scene instead of an empty yard.
 export function buildShot(world, name) {
-  const fn = SHOTS[name];
-  if (!fn) return 0;
-  return fn(world);
+  const shot = SHOTS[name] || SHOTS.tower;
+  shot.run(world);
+  return shot.delay;
 }
