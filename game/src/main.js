@@ -118,10 +118,21 @@ class World {
   updateHud() {
     const got = this.challengeStars.filter((s) => s.knocked).length;
     const total = this.challengeStars.length;
-    document.getElementById('statStars').textContent = total ? `${got}/${total}` : '0/5';
-    document.getElementById('statParts').textContent = String(this.parts.length);
-    document.getElementById('statBroken').textContent = String(this.physics.broken);
-    document.getElementById('statScore').textContent = String(this.score);
+    // The loop calls this every frame; skip the DOM writes when nothing
+    // changed so the HUD costs nothing while the yard sits still.
+    const next = [
+      total ? `${got}/${total}` : '0/5',
+      String(this.parts.length),
+      String(this.physics.broken),
+      String(this.score),
+    ].join('|');
+    if (next === this._hudCache) return;
+    this._hudCache = next;
+    const [stars, parts, broken, score] = next.split('|');
+    document.getElementById('statStars').textContent = stars;
+    document.getElementById('statParts').textContent = parts;
+    document.getElementById('statBroken').textContent = broken;
+    document.getElementById('statScore').textContent = score;
   }
 }
 
